@@ -1,7 +1,5 @@
 # AquaLab — Interactive Aquarium Water Chemistry Dashboard
 
-*Google AI Professional Certificate, 7. rész (AI for App Building) — vibe coding Google AI Studio használatával, 2026. december 30.*
-
 AquaLab is a multi-view analytical dashboard built for planted aquarium keepers who log water parameters in Google Sheets. Instead of scrolling through raw spreadsheet rows to spot trends, AquaLab connects directly to Google Drive, automatically discovers your aquarium spreadsheet and its relevant tank tabs, and transforms multi-year water chemistry logs into interactive charts, statistical breakdowns, and correlation tools.
 
 ## Live Google Drive & Multi-Tank Sheets Sync
