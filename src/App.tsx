@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   Activity,
@@ -34,6 +34,13 @@ import {
   loadSpreadsheetAquariums,
   pickDefaultSpreadsheet,
 } from './services/googleSheetsService';
+import {
+  clearCachedWorkspace,
+  getRememberPreference,
+  loadCachedWorkspace,
+  saveCachedWorkspace,
+  setRememberPreference,
+} from './services/sessionCache';
 import { SignedOutLanding } from './components/SignedOutLanding';
 import { TrendsView } from './components/TrendsView';
 import { SmallMultiplesView } from './components/SmallMultiplesView';
@@ -70,8 +77,21 @@ export default function App() {
   const [needsAuth, setNeedsAuth] = useState(true);
   const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<User | null>(null);
+  const [rememberMe, setRememberMe] = useState<boolean>(() =>
+    getRememberPreference()
+  );
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
+
+  const userRef = useRef<User | null>(null);
+  const rememberMeRef = useRef<boolean>(rememberMe);
+  const bootstrappedTokenRef = useRef<string | null>(null);
+  useEffect(() => {
+    userRef.current = user;
+  }, [user]);
+  useEffect(() => {
+    rememberMeRef.current = rememberMe;
+  }, [rememberMe]);
 
   // Live Google Drive & Sheets workbook state
   const [driveFiles, setDriveFiles] = useState<DriveSpreadsheetFile[]>([]);
@@ -133,15 +153,25 @@ export default function App() {
   }, [statusNotice]);
 
   // Handle 401 session expiry cleanly
-  const handleSessionExpired = useCallback((message?: string) => {
-    clearAccessToken();
-    setToken(null);
-    setNeedsAuth(true);
-    setAuthNotice(
-      message ??
-        'Your Google session expired. Please sign in again to load the latest data from Google Drive.'
-    );
-  }, []);
+  const handleSessionExpired = useCallback(
+    (message?: string) => {
+      clearAccessToken();
+      bootstrappedTokenRef.current = null;
+      setToken(null);
+      if (workbook) {
+        setStatusNotice(
+          'Google Drive access token expired. Click Refresh to sync live updates.'
+        );
+      } else {
+        setNeedsAuth(true);
+        setAuthNotice(
+          message ??
+            'Your Google session expired. Please sign in again to load the latest data from Google Drive.'
+        );
+      }
+    },
+    [workbook]
+  );
 
   // Load a specific spreadsheet's tabs from Google Sheets
   const fetchSpreadsheet = useCallback(
@@ -149,7 +179,8 @@ export default function App() {
       accessToken: string,
       spreadsheetId: string,
       modifiedTime?: string,
-      preferredTab?: string | null
+      preferredTab?: string | null,
+      filesForCache?: DriveSpreadsheetFile[]
     ) => {
       setIsLoadingDrive(true);
       setDriveError(null);
@@ -182,6 +213,16 @@ export default function App() {
         } else {
           setActiveTabName(null);
         }
+
+        const currentUser = userRef.current;
+        if (currentUser && rememberMeRef.current) {
+          saveCachedWorkspace(
+            currentUser.uid,
+            currentUser.email,
+            filesForCache ?? driveFiles,
+            loaded
+          );
+        }
         return loaded;
       } catch (err) {
         if (err instanceof GoogleAuthExpiredError) {
@@ -198,12 +239,13 @@ export default function App() {
         setIsLoadingDrive(false);
       }
     },
-    [handleSessionExpired]
+    [driveFiles, handleSessionExpired]
   );
 
   // Startup Drive bootstrap: list spreadsheets, pick the latest/preferred aquarium sheet, and load its aquarium tabs
   const bootstrapFromDrive = useCallback(
-    async (accessToken: string) => {
+    async (accessToken: string, activeUser?: User | null) => {
+      bootstrappedTokenRef.current = accessToken;
       setIsLoadingDrive(true);
       setDriveError(null);
       try {
@@ -236,7 +278,8 @@ export default function App() {
           accessToken,
           primaryFile.id,
           primaryFile.modifiedTime,
-          storedTab
+          storedTab,
+          files
         );
 
         // If no stored preference and the default file had no aquarium tabs,
@@ -264,6 +307,15 @@ export default function App() {
               } catch {
                 // Ignore storage errors
               }
+              const targetUser = activeUser ?? userRef.current;
+              if (targetUser && rememberMeRef.current) {
+                saveCachedWorkspace(
+                  targetUser.uid,
+                  targetUser.email,
+                  files,
+                  alt
+                );
+              }
               break;
             }
           }
@@ -287,41 +339,101 @@ export default function App() {
 
   // Initialize Firebase Auth listener on mount
   useEffect(() => {
-    const unsubscribe = initAuth(
-      (signedInUser, accessToken) => {
-        setUser(signedInUser);
-        setToken(accessToken);
+    const unsubscribe = initAuth((authUser, authToken) => {
+      if (!authUser) {
+        clearCachedWorkspace();
+        userRef.current = null;
+        setUser(null);
+        setToken(null);
+        setWorkbook(null);
+        setDriveFiles([]);
+        setActiveTabName(null);
+        setNeedsAuth(true);
+        setIsCheckingAuth(false);
+        return;
+      }
+
+      userRef.current = authUser;
+      setUser(authUser);
+
+      if (authToken) {
+        setToken(authToken);
         setNeedsAuth(false);
         setIsCheckingAuth(false);
-      },
-      () => {
-        setUser(null);
+        return;
+      }
+
+      // Firebase remembers the user across reloads; restore cached Drive snapshot if available
+      const cached = rememberMeRef.current
+        ? loadCachedWorkspace(authUser.uid)
+        : null;
+      if (cached) {
+        setDriveFiles(cached.driveFiles);
+        setWorkbook(cached.workbook);
+        setSelectedSpreadsheetId(cached.workbook.spreadsheetId);
+        let storedTab: string | null = null;
+        try {
+          storedTab = localStorage.getItem(STORAGE_KEY_TAB_NAME);
+        } catch {
+          // Ignore storage errors
+        }
+        const tabs = cached.workbook.aquariumTabs;
+        const matchedTab =
+          storedTab && tabs.some((t) => t.tabName === storedTab)
+            ? storedTab
+            : tabs[0]?.tabName ?? null;
+        setActiveTabName(matchedTab);
+        setToken(null);
+        setNeedsAuth(false);
+        setIsCheckingAuth(false);
+      } else {
         setToken(null);
         setNeedsAuth(true);
         setIsCheckingAuth(false);
       }
-    );
+    });
     return unsubscribe;
   }, []);
 
   // Automatically load the latest data from Drive whenever we have a valid access token
   useEffect(() => {
-    if (!needsAuth && token && !workbook && !isLoadingDrive && !driveError) {
-      void bootstrapFromDrive(token);
+    if (
+      !needsAuth &&
+      token &&
+      bootstrappedTokenRef.current !== token &&
+      !workbook &&
+      !isLoadingDrive &&
+      !driveError
+    ) {
+      void bootstrapFromDrive(token, userRef.current);
     }
   }, [needsAuth, token, workbook, isLoadingDrive, driveError, bootstrapFromDrive]);
 
-  const handleLogin = async () => {
+  const handleToggleRememberMe = (next: boolean) => {
+    setRememberMe(next);
+    rememberMeRef.current = next;
+    setRememberPreference(next);
+  };
+
+  const handleLogin = async (options?: {
+    loginHint?: string | null;
+    promptAccountSelect?: boolean;
+  }) => {
     setIsLoggingIn(true);
     setAuthNotice(null);
     try {
-      const result = await googleSignIn();
+      const result = await googleSignIn({
+        loginHint: options?.loginHint,
+        promptAccountSelect: options?.promptAccountSelect,
+        rememberMe: rememberMeRef.current,
+      });
+      userRef.current = result.user;
       setUser(result.user);
       setToken(result.accessToken);
       setNeedsAuth(false);
       setWorkbook(null);
       setDriveError(null);
-      await bootstrapFromDrive(result.accessToken);
+      await bootstrapFromDrive(result.accessToken, result.user);
     } catch (err) {
       console.error('Google sign-in failed:', err);
       setAuthNotice(
@@ -332,8 +444,39 @@ export default function App() {
     }
   };
 
+  // Obtain a fresh in-memory Drive token in place when the user triggers a live Drive action
+  const ensureDriveAccessToken = async (): Promise<string | null> => {
+    if (token) return token;
+    try {
+      const result = await googleSignIn({
+        loginHint: userRef.current?.email,
+        rememberMe: rememberMeRef.current,
+      });
+      userRef.current = result.user;
+      setUser(result.user);
+      setToken(result.accessToken);
+      return result.accessToken;
+    } catch (err) {
+      console.error('Google Drive reconnect failed:', err);
+      if (workbook) {
+        setStatusNotice(
+          'Google Drive sync was cancelled. Showing your cached data.'
+        );
+      } else {
+        setNeedsAuth(true);
+        setAuthNotice(
+          'Sign-in was cancelled or blocked. Please allow pop-ups and try again.'
+        );
+      }
+      return null;
+    }
+  };
+
   const handleSignOut = async () => {
+    clearCachedWorkspace();
+    bootstrappedTokenRef.current = null;
     await logout();
+    userRef.current = null;
     setUser(null);
     setToken(null);
     setWorkbook(null);
@@ -343,11 +486,13 @@ export default function App() {
   };
 
   const handleSelectSpreadsheet = async (newId: string) => {
-    if (!token || !newId) return;
+    if (!newId) return;
+    const activeToken = await ensureDriveAccessToken();
+    if (!activeToken) return;
     const file = driveFiles.find((f) => f.id === newId);
     setTimeRange('all');
     const loaded = await fetchSpreadsheet(
-      token,
+      activeToken,
       newId,
       file?.modifiedTime,
       null
@@ -372,14 +517,12 @@ export default function App() {
   };
 
   const handleRefreshFromDrive = async () => {
-    if (!token) {
-      handleSessionExpired();
-      return;
-    }
-    if (selectedSpreadsheetId) {
+    const activeToken = await ensureDriveAccessToken();
+    if (!activeToken) return;
+    if (selectedSpreadsheetId && driveFiles.length > 0) {
       const file = driveFiles.find((f) => f.id === selectedSpreadsheetId);
       const loaded = await fetchSpreadsheet(
-        token,
+        activeToken,
         selectedSpreadsheetId,
         file?.modifiedTime,
         activeTabName
@@ -388,7 +531,8 @@ export default function App() {
         setStatusNotice(`Refreshed "${loaded.spreadsheetName}" from Google Drive.`);
       }
     } else {
-      await bootstrapFromDrive(token);
+      await bootstrapFromDrive(activeToken, userRef.current);
+      setStatusNotice('Refreshed aquarium data from Google Drive.');
     }
   };
 
@@ -530,7 +674,11 @@ export default function App() {
   if (needsAuth) {
     return (
       <SignedOutLanding
-        onSignIn={handleLogin}
+        onSignIn={() => void handleLogin({ loginHint: user?.email })}
+        onSwitchAccount={() => void handleLogin({ promptAccountSelect: true })}
+        rememberedUser={user}
+        rememberMe={rememberMe}
+        onToggleRememberMe={handleToggleRememberMe}
         isSigningIn={isLoggingIn}
         notice={authNotice}
         isDark={isDark}
@@ -739,10 +887,12 @@ export default function App() {
           <div className="flex items-center justify-between gap-2">
             <span className="font-mono text-[11px] text-slate-400 dark:text-slate-500 truncate">
               {workbook
-                ? `Synced ${new Date(workbook.loadedAt).toLocaleTimeString([], {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  })}`
+                ? token
+                  ? `Synced ${new Date(workbook.loadedAt).toLocaleTimeString([], {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}`
+                  : `Cached ${new Date(workbook.loadedAt).toLocaleDateString()}`
                 : 'Google Drive'}
             </span>
             <button
@@ -787,12 +937,19 @@ export default function App() {
               type="button"
               onClick={() => void handleRefreshFromDrive()}
               disabled={isLoadingDrive}
+              title={
+                token
+                  ? 'Refresh latest data from Google Drive'
+                  : 'Sync live updates from Google Drive'
+              }
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <RefreshCw
                 className={`w-3.5 h-3.5 ${isLoadingDrive ? 'animate-spin' : ''}`}
               />
-              <span className="hidden sm:inline">Refresh</span>
+              <span className="hidden sm:inline">
+                {token ? 'Refresh' : 'Sync Drive'}
+              </span>
             </button>
 
             <button
@@ -917,7 +1074,7 @@ export default function App() {
                 </button>
                 <button
                   type="button"
-                  onClick={handleLogin}
+                  onClick={() => void handleLogin({ loginHint: user?.email })}
                   className="px-3.5 py-2 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
                 >
                   Reconnect Google Account

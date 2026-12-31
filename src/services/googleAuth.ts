@@ -1,9 +1,12 @@
 import { initializeApp } from 'firebase/app';
 import {
+  browserLocalPersistence,
+  browserSessionPersistence,
   getAuth,
-  signInWithPopup,
   GoogleAuthProvider,
   onAuthStateChanged,
+  setPersistence,
+  signInWithPopup,
   User,
 } from 'firebase/auth';
 
@@ -31,9 +34,20 @@ if (!firebaseConfig.apiKey || !firebaseConfig.authDomain || !firebaseConfig.proj
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 
-const provider = new GoogleAuthProvider();
-for (const scope of SCOPES) {
-  provider.addScope(scope);
+function createGoogleProvider(options?: {
+  loginHint?: string | null;
+  promptAccountSelect?: boolean;
+}): GoogleAuthProvider {
+  const provider = new GoogleAuthProvider();
+  for (const scope of SCOPES) {
+    provider.addScope(scope);
+  }
+  if (options?.promptAccountSelect) {
+    provider.setCustomParameters({ prompt: 'select_account' });
+  } else if (options?.loginHint) {
+    provider.setCustomParameters({ login_hint: options.loginHint });
+  }
+  return provider;
 }
 
 // Keep access token strictly in memory — never persist to localStorage/sessionStorage.
@@ -41,30 +55,43 @@ let isSigningIn = false;
 let cachedAccessToken: string | null = null;
 
 export const initAuth = (
-  onAuthSuccess?: (user: User, token: string) => void,
-  onAuthFailure?: () => void
+  onAuthState: (user: User | null, token: string | null) => void
 ) => {
   return onAuthStateChanged(auth, (user: User | null) => {
+    if (isSigningIn) return;
     if (user) {
-      if (cachedAccessToken) {
-        onAuthSuccess?.(user, cachedAccessToken);
-      } else if (!isSigningIn) {
-        cachedAccessToken = null;
-        onAuthFailure?.();
-      }
+      onAuthState(user, cachedAccessToken);
     } else {
       cachedAccessToken = null;
-      onAuthFailure?.();
+      onAuthState(null, null);
     }
   });
 };
 
-export const googleSignIn = async (): Promise<{
+export interface GoogleSignInOptions {
+  loginHint?: string | null;
+  promptAccountSelect?: boolean;
+  rememberMe?: boolean;
+}
+
+export const googleSignIn = async (
+  options?: GoogleSignInOptions
+): Promise<{
   user: User;
   accessToken: string;
 }> => {
   try {
     isSigningIn = true;
+    await setPersistence(
+      auth,
+      options?.rememberMe === false
+        ? browserSessionPersistence
+        : browserLocalPersistence
+    );
+    const provider = createGoogleProvider({
+      loginHint: options?.loginHint,
+      promptAccountSelect: options?.promptAccountSelect,
+    });
     const result = await signInWithPopup(auth, provider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
     if (!credential?.accessToken) {
