@@ -1,4 +1,4 @@
-import { act, renderHook } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import type { User } from 'firebase/auth';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
@@ -61,13 +61,15 @@ describe('useDriveWorkspace', () => {
     mockLoadSpreadsheetAquariums.mockReset();
   });
 
-  it('handles Firebase initialization errors gracefully without throwing', () => {
+  it('handles Firebase initialization errors gracefully without throwing', async () => {
     mockInitAuth.mockImplementationOnce(() => {
       throw new Error('Missing Firebase env');
     });
 
     const { result } = renderHook(() => useDriveWorkspace(vi.fn()));
-    expect(result.current.isCheckingAuth).toBe(false);
+    await waitFor(() => {
+      expect(result.current.isCheckingAuth).toBe(false);
+    });
     expect(result.current.needsAuth).toBe(true);
     expect(result.current.authNotice).toBe('Missing Firebase env');
   });

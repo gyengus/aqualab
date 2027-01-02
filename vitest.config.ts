@@ -17,7 +17,7 @@ export default defineConfig({
     restoreMocks: true,
     coverage: {
       provider: 'v8',
-      reporter: ['text', 'html'],
+      reporter: ['text', 'html', 'json-summary'],
       include: [
         'src/data/aquariumData.ts',
         'src/utils/statistics.ts',

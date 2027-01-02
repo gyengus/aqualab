@@ -418,13 +418,15 @@ export function useDriveWorkspace(
       });
       return unsubscribe;
     } catch (err) {
-      setAuthNotice(
+      const msg =
         err instanceof Error
           ? err.message
-          : 'Authentication could not be initialized.'
-      );
-      setNeedsAuth(true);
-      setIsCheckingAuth(false);
+          : 'Authentication could not be initialized.';
+      queueMicrotask(() => {
+        setAuthNotice(msg);
+        setNeedsAuth(true);
+        setIsCheckingAuth(false);
+      });
       return undefined;
     }
   }, []);
