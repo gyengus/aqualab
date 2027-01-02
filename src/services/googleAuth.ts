@@ -1,5 +1,6 @@
 import { initializeApp } from 'firebase/app';
 import {
+  Auth,
   browserLocalPersistence,
   browserSessionPersistence,
   getAuth,
@@ -15,24 +16,31 @@ export const SCOPES = [
   'https://www.googleapis.com/auth/spreadsheets.readonly',
 ];
 
-const firebaseConfig = {
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
-  appId: import.meta.env.VITE_FIREBASE_APP_ID,
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
-  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
-  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
-  measurementId: import.meta.env.VITE_FIREBASE_MEASUREMENT_ID || undefined,
-};
+let cachedAuth: Auth | null = null;
 
-if (!firebaseConfig.apiKey || !firebaseConfig.authDomain || !firebaseConfig.projectId) {
-  throw new Error(
-    'Missing required Firebase environment variables (VITE_FIREBASE_API_KEY, VITE_FIREBASE_AUTH_DOMAIN, VITE_FIREBASE_PROJECT_ID). Configure them in .env.'
-  );
+function getFirebaseAuth(): Auth {
+  if (cachedAuth) return cachedAuth;
+
+  const firebaseConfig = {
+    projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
+    appId: import.meta.env.VITE_FIREBASE_APP_ID,
+    apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
+    authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
+    storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
+    messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
+    measurementId: import.meta.env.VITE_FIREBASE_MEASUREMENT_ID || undefined,
+  };
+
+  if (!firebaseConfig.apiKey || !firebaseConfig.authDomain || !firebaseConfig.projectId) {
+    throw new Error(
+      'Missing required Firebase environment variables (VITE_FIREBASE_API_KEY, VITE_FIREBASE_AUTH_DOMAIN, VITE_FIREBASE_PROJECT_ID). Configure them in .env.'
+    );
+  }
+
+  const app = initializeApp(firebaseConfig);
+  cachedAuth = getAuth(app);
+  return cachedAuth;
 }
-
-const app = initializeApp(firebaseConfig);
-const auth = getAuth(app);
 
 function createGoogleProvider(options?: {
   loginHint?: string | null;
@@ -57,7 +65,7 @@ let cachedAccessToken: string | null = null;
 export const initAuth = (
   onAuthState: (user: User | null, token: string | null) => void
 ) => {
-  return onAuthStateChanged(auth, (user: User | null) => {
+  return onAuthStateChanged(getFirebaseAuth(), (user: User | null) => {
     if (isSigningIn) return;
     if (user) {
       onAuthState(user, cachedAccessToken);
@@ -80,6 +88,7 @@ export const googleSignIn = async (
   user: User;
   accessToken: string;
 }> => {
+  const auth = getFirebaseAuth();
   try {
     isSigningIn = true;
     await setPersistence(
@@ -112,5 +121,5 @@ export const clearAccessToken = (): void => {
 
 export const logout = async (): Promise<void> => {
   cachedAccessToken = null;
-  await auth.signOut();
+  await getFirebaseAuth().signOut();
 };

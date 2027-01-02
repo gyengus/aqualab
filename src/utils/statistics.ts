@@ -131,9 +131,12 @@ export function computeParamStats(
   const sorted = [...values].sort((a, b) => a - b);
   const sum = values.reduce((acc, v) => acc + v, 0);
   const mean = sum / count;
-  const variance =
-    values.reduce((acc, v) => acc + Math.pow(v - mean, 2), 0) / count;
-  const stdDev = Math.sqrt(variance);
+  let stdDev: number | null = null;
+  if (count >= 2) {
+    const variance =
+      values.reduce((acc, v) => acc + Math.pow(v - mean, 2), 0) / (count - 1);
+    stdDev = Math.sqrt(variance);
+  }
 
   const latestEntry = validEntries[validEntries.length - 1];
   const prevEntry =

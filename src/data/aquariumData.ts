@@ -266,6 +266,18 @@ export const ALL_CHARTABLE_KEYS: ParamKey[] = [
 
 export const REFACTOR_CUTOFF_DATE = '2025-03-02';
 
+function isValidCalendarDate(year: number, month: number, day: number): boolean {
+  if (year < 2000 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) {
+    return false;
+  }
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  return (
+    dt.getUTCFullYear() === year &&
+    dt.getUTCMonth() === month - 1 &&
+    dt.getUTCDate() === day
+  );
+}
+
 /** Normalize YYYY-MM-DD, YYYY.MM.DD., YYYY. MM. DD., YYYY/MM/DD into YYYY-MM-DD */
 export function normalizeSheetDate(raw: string | undefined): string | null {
   const s = (raw ?? '').trim();
@@ -277,7 +289,7 @@ export function normalizeSheetDate(raw: string | undefined): string | null {
     const year = Number(ymd[1]);
     const month = Number(ymd[2]);
     const day = Number(ymd[3]);
-    if (year >= 2000 && year <= 2100 && month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+    if (isValidCalendarDate(year, month, day)) {
       return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
     }
   }
@@ -288,7 +300,7 @@ export function normalizeSheetDate(raw: string | undefined): string | null {
     const month = Number(mdy[1]);
     const day = Number(mdy[2]);
     const year = Number(mdy[3]);
-    if (year >= 2000 && year <= 2100 && month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+    if (isValidCalendarDate(year, month, day)) {
       return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
     }
   }
@@ -676,13 +688,17 @@ export function parseAquariumCsv(
 }
 
 export function serializeDatasetToCsv(dataset: AquariumDataset): string {
-  const header1 = `Akvárium:,${dataset.tankVolume},Vízcsere:,${dataset.waterChange},,,,,,,,,`;
+  const escapeText = (s: string) => {
+    const guarded = /^[=+@]/.test(s) ? `'${s}` : s;
+    return /[",\r\n]/.test(guarded)
+      ? `"${guarded.replace(/"/g, '""')}"`
+      : guarded;
+  };
+  const header1 = `Akvárium:,${escapeText(dataset.tankVolume)},Vízcsere:,${escapeText(dataset.waterChange)},,,,,,,,,`;
   const header2 =
     'Dátum,NO2,NO3,PO4,Fe,K,GH,KH,pH,TDS,Megjegyzés,Növénytáp adagolás,';
   const rows = dataset.records.map((r, idx) => {
     const dose = dataset.dosing[idx];
-    const escape = (s: string) =>
-      s.includes(',') || s.includes('"') ? `"${s.replace(/"/g, '""')}"` : s;
     return [
       r.date,
       r.raw.NO2.raw,
@@ -694,9 +710,9 @@ export function serializeDatasetToCsv(dataset: AquariumDataset): string {
       r.raw.KH.raw,
       r.raw.pH.raw,
       r.raw.TDS.raw,
-      escape(r.note),
-      dose ? escape(dose.product) : '',
-      dose ? escape(dose.dosage) : '',
+      escapeText(r.note),
+      dose ? escapeText(dose.product) : '',
+      dose ? escapeText(dose.dosage) : '',
     ].join(',');
   });
   return [header1, header2, ...rows].join('\n');

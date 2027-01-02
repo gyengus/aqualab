@@ -862,6 +862,11 @@ export default function App() {
                       key={opt.id}
                       type="button"
                       onClick={() => setTimeRange(opt.id)}
+                      title={
+                        opt.id === 'last-6m'
+                          ? '6 months ending at the latest logged measurement'
+                          : undefined
+                      }
                       className={`px-2.5 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap cursor-pointer ${
                         active
                           ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border-slate-900 dark:border-slate-100'
@@ -873,6 +878,11 @@ export default function App() {
                   );
                 })}
               </div>
+              {timeRange === 'last-6m' && (
+                <p className="text-[11px] text-slate-400 dark:text-slate-500 px-0.5 leading-snug">
+                  Relative to latest log ({dateSpanText})
+                </p>
+              )}
             </div>
           )}
         </div>
@@ -1166,6 +1176,7 @@ export default function App() {
               {activeView === 'ledger' && (
                 <DataLedgerView
                   filteredRecords={filteredRecords}
+                  refactorCutoffDate={activeDataset.refactorCutoffDate}
                   onAddRecord={handleAddRecord}
                 />
               )}

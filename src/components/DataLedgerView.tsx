@@ -19,6 +19,7 @@ import { formatNumber } from '../utils/statistics';
 
 interface DataLedgerViewProps {
   filteredRecords: AquariumRecord[];
+  refactorCutoffDate?: string | null;
   onAddRecord: (record: AquariumRecord) => void;
 }
 
@@ -41,6 +42,7 @@ const DERIVED_COLS: ParamKey[] = ['NO3_PO4', 'CO2_EST', 'GH_KH'];
 
 export const DataLedgerView: React.FC<DataLedgerViewProps> = ({
   filteredRecords,
+  refactorCutoffDate,
   onAddRecord,
 }) => {
   const [search, setSearch] = useState('');
@@ -149,13 +151,14 @@ export const DataLedgerView: React.FC<DataLedgerViewProps> = ({
       parsedRaw.pH.value
     );
 
+    const cutoff = refactorCutoffDate ?? REFACTOR_CUTOFF_DATE;
     const rec: AquariumRecord = {
       id: `${newDate}-${Date.now()}`,
       date: newDate,
       timestamp: Date.parse(`${newDate}T12:00:00Z`),
       year: Number(newDate.slice(0, 4)),
       monthKey: newDate.slice(0, 7),
-      era: newDate < REFACTOR_CUTOFF_DATE ? 'pre-refactor' : 'post-refactor',
+      era: newDate < cutoff ? 'pre-refactor' : 'post-refactor',
       NO2: parsedRaw.NO2.value,
       NO3: parsedRaw.NO3.value,
       PO4: parsedRaw.PO4.value,
