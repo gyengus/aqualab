@@ -54,7 +54,9 @@ export const DataLedgerView: React.FC<DataLedgerViewProps> = ({
   const [showAddForm, setShowAddForm] = useState(false);
 
   // Add entry form state
-  const [newDate, setNewDate] = useState('2026-12-27');
+  const [newDate, setNewDate] = useState(() =>
+    new Date().toISOString().slice(0, 10)
+  );
   const [formVals, setFormVals] = useState<Record<PrimaryParamKey, string>>({
     NO2: '0',
     NO3: '',
@@ -73,7 +75,7 @@ export const DataLedgerView: React.FC<DataLedgerViewProps> = ({
       setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
     } else {
       setSortField(field);
-      setSortDir(field === 'date' ? 'desc' : 'desc');
+      setSortDir('desc');
     }
   };
 
@@ -294,7 +296,7 @@ export const DataLedgerView: React.FC<DataLedgerViewProps> = ({
             className="pt-4 mt-3 border-t border-slate-200 dark:border-slate-800 space-y-3"
           >
             <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-              Append New Water Chemistry Log (saved locally in browser)
+              Append New Water Chemistry Log (in-session preview only — Google Sheet remains unchanged)
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-5 lg:grid-cols-11 gap-2">
               <label className="col-span-2 sm:col-span-2 lg:col-span-2">
@@ -336,6 +338,7 @@ export const DataLedgerView: React.FC<DataLedgerViewProps> = ({
               <input
                 type="text"
                 maxLength={300}
+                aria-label="Optional note"
                 value={newNote}
                 onChange={(e) => setNewNote(e.target.value)}
                 placeholder="Optional note (e.g., Filter maintenance, dosing change)..."

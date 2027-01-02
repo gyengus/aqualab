@@ -137,6 +137,9 @@ describe('DataLedgerView', () => {
 
     await user.click(screen.getByRole('button', { name: /log reading/i }));
 
+    const dateInput = screen.getByLabelText(/date/i);
+    await user.clear(dateInput);
+    await user.type(dateInput, '2026-12-27');
     const no3Input = screen.getByLabelText('NO₃');
     await user.type(no3Input, '>25');
     await user.type(screen.getByPlaceholderText(/optional note/i), 'Test note');

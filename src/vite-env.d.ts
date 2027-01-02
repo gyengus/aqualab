@@ -8,8 +8,6 @@ interface ImportMetaEnv {
   readonly VITE_FIREBASE_STORAGE_BUCKET?: string;
   readonly VITE_FIREBASE_MESSAGING_SENDER_ID?: string;
   readonly VITE_FIREBASE_MEASUREMENT_ID?: string;
-  readonly VITE_GOOGLE_OAUTH_CLIENT_ID?: string;
-  readonly VITE_RECAPTCHA_SITE_KEY?: string;
 }
 
 interface ImportMeta {

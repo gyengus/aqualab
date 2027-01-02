@@ -397,10 +397,10 @@ export const DistributionsView: React.FC<DistributionsViewProps> = ({
                         <div className="mt-1 space-y-0.5 font-mono tabular-nums text-slate-600 dark:text-slate-300">
                           <div>Total readings: {bin.count}</div>
                           <div className="text-amber-700 dark:text-amber-400">
-                            Pre-Refactor: {bin.preRefactorCount}
+                            {earlyLabel}: {bin.preRefactorCount}
                           </div>
                           <div className="text-teal-700 dark:text-teal-400">
-                            Post-Refactor: {bin.postRefactorCount}
+                            {lateLabel}: {bin.postRefactorCount}
                           </div>
                         </div>
                       </div>
@@ -410,14 +410,14 @@ export const DistributionsView: React.FC<DistributionsViewProps> = ({
                 <Bar
                   dataKey="postRefactorCount"
                   stackId="a"
-                  name="Post-Refactor"
+                  name={lateLabel}
                   fill={isDark ? '#2DD4BF' : '#0D9488'}
                   radius={[0, 0, 0, 0]}
                 />
                 <Bar
                   dataKey="preRefactorCount"
                   stackId="a"
-                  name="Pre-Refactor"
+                  name={earlyLabel}
                   fill={isDark ? '#F59E0B' : '#D97706'}
                   radius={[3, 3, 0, 0]}
                 />

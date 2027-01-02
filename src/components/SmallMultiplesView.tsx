@@ -50,6 +50,16 @@ export const SmallMultiplesView: React.FC<SmallMultiplesViewProps> = ({
     [includeDerived]
   );
 
+  const displayItems = useMemo(
+    () =>
+      displayKeys.map((key) => ({
+        key,
+        meta: PARAMETER_META[key],
+        stat: computeParamStats(filteredRecords, key),
+      })),
+    [displayKeys, filteredRecords]
+  );
+
   const refactorDate = useMemo(
     () =>
       refactorCutoffDate
@@ -104,9 +114,7 @@ export const SmallMultiplesView: React.FC<SmallMultiplesViewProps> = ({
 
       {/* Synchronized Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-        {displayKeys.map((key) => {
-          const meta = PARAMETER_META[key];
-          const stat = computeParamStats(filteredRecords, key);
+        {displayItems.map(({ key, meta, stat }) => {
           const color = isDark ? meta.darkColor : meta.color;
 
           return (

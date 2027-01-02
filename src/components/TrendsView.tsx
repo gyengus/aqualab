@@ -44,6 +44,20 @@ type ScaleMode = 'actual' | 'normalized';
 
 const KPI_KEYS: ParamKey[] = ['TDS', 'pH', 'NO3', 'PO4', 'GH', 'Fe'];
 
+function classifyDosingRole(product: string): string {
+  const lower = product.toLowerCase();
+  if (lower.includes('macro')) return 'NPK Macronutrients';
+  if (lower.includes('planter') || lower.includes('micro')) {
+    return 'Micro / Trace & Iron';
+  }
+  if (lower.includes('carbo')) return 'Liquid Carbon';
+  if (lower.includes('fosfo')) return 'Phosphate Supplement';
+  if (lower.includes('gh/kh') || lower.includes('salty')) {
+    return 'RO Water Remineralizer';
+  }
+  return 'Aquarium Supplement';
+}
+
 export const TrendsView: React.FC<TrendsViewProps> = ({
   dataset,
   filteredRecords,
@@ -65,7 +79,19 @@ export const TrendsView: React.FC<TrendsViewProps> = ({
   );
 
   // Determine left/right Y-axis assignment when in 'actual' scale mode
-  const activeParams = selectedParams.length > 0 ? selectedParams : (['TDS'] as ParamKey[]);
+  const activeParams = useMemo(
+    () => (selectedParams.length > 0 ? selectedParams : (['TDS'] as ParamKey[])),
+    [selectedParams]
+  );
+  const activeParamStats = useMemo(
+    () =>
+      activeParams.map((key) => ({
+        key,
+        meta: PARAMETER_META[key],
+        stat: computeParamStats(filteredRecords, key),
+      })),
+    [filteredRecords, activeParams]
+  );
   const primaryParam = activeParams[0];
   const secondaryParam = activeParams.length === 2 ? activeParams[1] : null;
   const useDualAxis = scaleMode === 'actual' && activeParams.length === 2;
@@ -708,10 +734,7 @@ export const TrendsView: React.FC<TrendsViewProps> = ({
 
         {/* Active series inline legend & statistical summary */}
         <div className="pt-3 border-t border-slate-100 dark:border-slate-800 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {activeParams.map((key) => {
-            const meta = PARAMETER_META[key];
-            const stat = computeParamStats(filteredRecords, key);
-            return (
+          {activeParamStats.map(({ key, meta, stat }) => (
               <div
                 key={key}
                 className="flex items-start justify-between gap-3 text-xs"
@@ -748,8 +771,7 @@ export const TrendsView: React.FC<TrendsViewProps> = ({
                   </div>
                 )}
               </div>
-            );
-          })}
+          ))}
         </div>
       </section>
 
@@ -840,38 +862,22 @@ export const TrendsView: React.FC<TrendsViewProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                  {dataset.dosing.map((item, idx) => {
-                    const role = item.product.toLowerCase().includes('macro')
-                      ? 'NPK Macronutrients'
-                      : item.product.toLowerCase().includes('planter') ||
-                        item.product.toLowerCase().includes('micro')
-                      ? 'Micro / Trace & Iron'
-                      : item.product.toLowerCase().includes('carbo')
-                      ? 'Liquid Carbon'
-                      : item.product.toLowerCase().includes('fosfo')
-                      ? 'Phosphate Supplement'
-                      : item.product.toLowerCase().includes('gh/kh') ||
-                        item.product.toLowerCase().includes('salty')
-                      ? 'RO Water Remineralizer'
-                      : 'Aquarium Supplement';
-
-                    return (
-                      <tr
-                        key={`${item.product}-${idx}`}
-                        className="hover:bg-slate-50 dark:hover:bg-slate-800/40"
-                      >
-                        <td className="py-2.5 pr-4 font-medium text-slate-900 dark:text-slate-100">
-                          {item.product}
-                        </td>
-                        <td className="py-2.5 px-4 text-slate-500 dark:text-slate-400">
-                          {role}
-                        </td>
-                        <td className="py-2.5 pl-4 font-mono tabular-nums text-right text-slate-900 dark:text-slate-100">
-                          {item.dosage}
-                        </td>
-                      </tr>
-                    );
-                  })}
+                  {dataset.dosing.map((item, idx) => (
+                    <tr
+                      key={`${item.product}-${idx}`}
+                      className="hover:bg-slate-50 dark:hover:bg-slate-800/40"
+                    >
+                      <td className="py-2.5 pr-4 font-medium text-slate-900 dark:text-slate-100">
+                        {item.product}
+                      </td>
+                      <td className="py-2.5 px-4 text-slate-500 dark:text-slate-400">
+                        {classifyDosingRole(item.product)}
+                      </td>
+                      <td className="py-2.5 pl-4 font-mono tabular-nums text-right text-slate-900 dark:text-slate-100">
+                        {item.dosage}
+                      </td>
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             </div>

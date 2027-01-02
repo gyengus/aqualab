@@ -271,15 +271,31 @@ export function computeHistogram(
 
   // If discrete with <= 10 unique values (like KH, GH, Fe, NO3, PO4), bin by exact discrete value!
   if (uniqueVals.length <= 10) {
+    const counts = new Map<
+      number,
+      { count: number; pre: number; post: number }
+    >();
+    for (const u of uniqueVals) {
+      counts.set(u, { count: 0, pre: 0, post: 0 });
+    }
+    for (const e of entries) {
+      const bucket = counts.get(e.val)!;
+      bucket.count++;
+      if (e.era === 'pre-refactor') {
+        bucket.pre++;
+      } else {
+        bucket.post++;
+      }
+    }
     return uniqueVals.map((u) => {
-      const matching = entries.filter((e) => e.val === u);
+      const bucket = counts.get(u)!;
       return {
         label: u.toFixed(meta.decimals).replace(/\.0+$/, ''),
         start: u,
         end: u,
-        count: matching.length,
-        preRefactorCount: matching.filter((e) => e.era === 'pre-refactor').length,
-        postRefactorCount: matching.filter((e) => e.era === 'post-refactor').length,
+        count: bucket.count,
+        preRefactorCount: bucket.pre,
+        postRefactorCount: bucket.post,
       };
     });
   }
@@ -289,23 +305,29 @@ export function computeHistogram(
   const span = max - min || 1;
   const step = span / binCount;
 
-  const bins: HistogramBin[] = [];
-  for (let i = 0; i < binCount; i++) {
+  const bins: HistogramBin[] = Array.from({ length: binCount }, (_, i) => {
     const start = min + i * step;
     const end = i === binCount - 1 ? max : min + (i + 1) * step;
-    const matching = entries.filter((e) =>
-      i === binCount - 1
-        ? e.val >= start && e.val <= end
-        : e.val >= start && e.val < end
-    );
-    bins.push({
+    return {
       label: `${start.toFixed(meta.decimals)}–${end.toFixed(meta.decimals)}`,
       start,
       end,
-      count: matching.length,
-      preRefactorCount: matching.filter((e) => e.era === 'pre-refactor').length,
-      postRefactorCount: matching.filter((e) => e.era === 'post-refactor').length,
-    });
+      count: 0,
+      preRefactorCount: 0,
+      postRefactorCount: 0,
+    };
+  });
+
+  for (const e of entries) {
+    const rawIdx = Math.floor((e.val - min) / step);
+    const idx = Math.min(binCount - 1, Math.max(0, rawIdx));
+    const bin = bins[idx];
+    bin.count++;
+    if (e.era === 'pre-refactor') {
+      bin.preRefactorCount++;
+    } else {
+      bin.postRefactorCount++;
+    }
   }
 
   return bins;

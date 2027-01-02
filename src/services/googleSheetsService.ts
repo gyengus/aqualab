@@ -22,11 +22,16 @@ export class GoogleAuthExpiredError extends Error {
   }
 }
 
-async function workspaceFetch(url: string, accessToken: string): Promise<Response> {
+async function workspaceFetch(
+  url: string,
+  accessToken: string,
+  signal?: AbortSignal
+): Promise<Response> {
   const res = await fetch(url, {
     headers: {
       Authorization: `Bearer ${accessToken}`,
     },
+    signal,
   });
 
   if (res.status === 401) {
@@ -64,19 +69,39 @@ async function workspaceFetch(url: string, accessToken: string): Promise<Respons
 
 /**
  * Lists Google Sheets files visible in the user's Google Drive, sorted by most recently modified.
+ * Follows nextPageToken up to a safe cap (4 pages / 200 spreadsheets).
  */
 export async function listDriveSpreadsheets(
-  accessToken: string
+  accessToken: string,
+  signal?: AbortSignal
 ): Promise<DriveSpreadsheetFile[]> {
   const query = encodeURIComponent(
     "mimeType='application/vnd.google-apps.spreadsheet' and trashed=false"
   );
-  const fields = encodeURIComponent('files(id,name,modifiedTime)');
-  const url = `https://www.googleapis.com/drive/v3/files?q=${query}&orderBy=modifiedTime%20desc&pageSize=50&fields=${fields}`;
+  const fields = encodeURIComponent('nextPageToken,files(id,name,modifiedTime)');
+  const MAX_PAGES = 4;
+  const allFiles: DriveSpreadsheetFile[] = [];
+  let pageToken: string | undefined;
 
-  const res = await workspaceFetch(url, accessToken);
-  const data = (await res.json()) as { files?: DriveSpreadsheetFile[] };
-  return data.files ?? [];
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const pageParam = pageToken
+      ? `&pageToken=${encodeURIComponent(pageToken)}`
+      : '';
+    const url = `https://www.googleapis.com/drive/v3/files?q=${query}&orderBy=modifiedTime%20desc&pageSize=50&fields=${fields}${pageParam}`;
+
+    const res = await workspaceFetch(url, accessToken, signal);
+    const data = (await res.json()) as {
+      files?: DriveSpreadsheetFile[];
+      nextPageToken?: string;
+    };
+    if (data.files?.length) {
+      allFiles.push(...data.files);
+    }
+    if (!data.nextPageToken) break;
+    pageToken = data.nextPageToken;
+  }
+
+  return allFiles;
 }
 
 /**
@@ -112,24 +137,25 @@ export function pickDefaultSpreadsheet(
 
 function escapeSheetTitleForA1(title: string): string {
   const escaped = title.replace(/'/g, "''");
-  return `'${escaped}'!A1:P2000`;
+  return `'${escaped}'!A1:Z5000`;
 }
 
 /**
- * Loads all visible tabs from a Google Spreadsheet in a single batchGet call,
+ * Loads all visible tabs from a Google Spreadsheet in bounded batchGet calls,
  * automatically identifying aquarium chemistry tabs and ignoring unrelated tabs.
  */
 export async function loadSpreadsheetAquariums(
   accessToken: string,
   spreadsheetId: string,
-  modifiedTime?: string
+  modifiedTime?: string,
+  signal?: AbortSignal
 ): Promise<LoadedSpreadsheetWorkbook> {
   // 1. Fetch spreadsheet title and all tab metadata (never hardcode tab names)
   const metaUrl = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
     spreadsheetId
   )}?fields=properties.title,sheets(properties(sheetId,title,hidden))`;
 
-  const metaRes = await workspaceFetch(metaUrl, accessToken);
+  const metaRes = await workspaceFetch(metaUrl, accessToken, signal);
   const metaJson = (await metaRes.json()) as {
     properties?: { title?: string };
     sheets?: {
@@ -180,7 +206,7 @@ export async function loadSpreadsheetAquariums(
       spreadsheetId
     )}/values:batchGet?${rangeParams}&valueRenderOption=FORMATTED_VALUE`;
 
-    const batchRes = await workspaceFetch(batchUrl, accessToken);
+    const batchRes = await workspaceFetch(batchUrl, accessToken, signal);
     const batchJson = (await batchRes.json()) as {
       valueRanges?: { range?: string; values?: string[][] }[];
     };

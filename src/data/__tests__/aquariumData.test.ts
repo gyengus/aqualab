@@ -67,6 +67,16 @@ describe('parseCell', () => {
       value: null,
       qualifier: '<',
     });
+    expect(parseCell('>')).toEqual({
+      raw: '>',
+      value: null,
+      qualifier: '>',
+    });
+    expect(parseCell('< ')).toEqual({
+      raw: '<',
+      value: null,
+      qualifier: '<',
+    });
   });
 
   // Verifies plain numbers with comma/dot decimals and invalid strings
@@ -271,7 +281,11 @@ describe('parseAquariumCsv & serializeDatasetToCsv', () => {
       ...parsed,
       records: [{ ...parsed.records[0], note: 'Line 1\nLine 2' }],
     };
-    expect(serializeDatasetToCsv(withNewline)).toContain('"Line 1\nLine 2"');
+    const serializedNewline = serializeDatasetToCsv(withNewline);
+    expect(serializedNewline).toContain('"Line 1\nLine 2"');
+    const reparsedNewline = parseAquariumCsv(serializedNewline, 'nl.csv', 'Tank');
+    expect(reparsedNewline.records).toHaveLength(1);
+    expect(reparsedNewline.records[0].note).toBe('Line 1\nLine 2');
   });
 
   // Verifies CSV formula injection is neutralized in raw chemistry cells and text fields alike

@@ -41,6 +41,32 @@ describe('listDriveSpreadsheets', () => {
     expect(await listDriveSpreadsheets('tok')).toEqual([]);
   });
 
+  // Verifies pagination follows nextPageToken and forwards AbortSignal
+  it('follows nextPageToken pagination and forwards AbortSignal', async () => {
+    const controller = new AbortController();
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        mockJsonResponse({
+          files: [{ id: '1', name: 'Tank 1', modifiedTime: '2025-05-02T00:00:00Z' }],
+          nextPageToken: 'page-2-token',
+        })
+      )
+      .mockResolvedValueOnce(
+        mockJsonResponse({
+          files: [{ id: '2', name: 'Tank 2', modifiedTime: '2025-05-01T00:00:00Z' }],
+        })
+      );
+
+    const result = await listDriveSpreadsheets('tok', controller.signal);
+    expect(result.map((f) => f.id)).toEqual(['1', '2']);
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(String(fetchSpy.mock.calls[1][0])).toContain('pageToken=page-2-token');
+    expect(fetchSpy.mock.calls[0][1]).toEqual(
+      expect.objectContaining({ signal: controller.signal })
+    );
+  });
+
   // Verifies 401 maps to GoogleAuthExpiredError and other HTTP errors return sanitized messages
   it('throws GoogleAuthExpiredError on 401 and sanitized errors on other failures', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
@@ -139,7 +165,7 @@ describe('loadSpreadsheetAquariums', () => {
     expect(wb.ignoredTabNames).toEqual(['Archive', 'Notes']);
 
     const batchUrl = String(fetchSpy.mock.calls[1][0]);
-    expect(batchUrl).toContain(encodeURIComponent("'Bob''s Tank'!A1:P2000"));
+    expect(batchUrl).toContain(encodeURIComponent("'Bob''s Tank'!A1:Z5000"));
   });
 
   // Verifies workbook with only hidden sheets skips batchGet safely

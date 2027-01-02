@@ -316,20 +316,14 @@ export function parseCell(rawValue: string | undefined): ParsedCell {
   if (trimmed === '-' || trimmed === '—' || trimmed.toLowerCase() === 'n/a') {
     return { raw: trimmed, value: null, qualifier: '-' };
   }
-  if (trimmed.startsWith('>')) {
-    const num = Number(trimmed.slice(1).trim().replace(',', '.'));
+  if (trimmed.startsWith('>') || trimmed.startsWith('<')) {
+    const qualifier = trimmed[0] as '>' | '<';
+    const numStr = trimmed.slice(1).trim().replace(',', '.');
+    const num = numStr.length > 0 ? Number(numStr) : Number.NaN;
     return {
       raw: trimmed,
       value: Number.isFinite(num) ? num : null,
-      qualifier: '>',
-    };
-  }
-  if (trimmed.startsWith('<')) {
-    const num = Number(trimmed.slice(1).trim().replace(',', '.'));
-    return {
-      raw: trimmed,
-      value: Number.isFinite(num) ? num : null,
-      qualifier: '<',
+      qualifier,
     };
   }
   const num = Number(trimmed.replace(',', '.'));
@@ -364,28 +358,51 @@ export function computeDerived(
   return { NO3_PO4, CO2_EST, GH_KH };
 }
 
-function splitCsvLine(line: string): string[] {
-  const result: string[] = [];
-  let current = '';
+function parseCsvMatrix(csvText: string): string[][] {
+  const input = csvText.replace(/^\uFEFF/, '');
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = '';
   let inQuotes = false;
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
-    if (ch === '"') {
-      if (inQuotes && line[i + 1] === '"') {
-        current += '"';
-        i++;
+
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (input[i + 1] === '"') {
+          cell += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
       } else {
-        inQuotes = !inQuotes;
+        cell += ch;
       }
-    } else if (ch === ',' && !inQuotes) {
-      result.push(current);
-      current = '';
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      row.push(cell);
+      cell = '';
+    } else if (ch === '\r' || ch === '\n') {
+      if (ch === '\r' && input[i + 1] === '\n') {
+        i++;
+      }
+      row.push(cell);
+      if (row.some((c) => c.trim().length > 0)) {
+        rows.push(row);
+      }
+      row = [];
+      cell = '';
     } else {
-      current += ch;
+      cell += ch;
     }
   }
-  result.push(current);
-  return result;
+
+  row.push(cell);
+  if (row.some((c) => c.trim().length > 0)) {
+    rows.push(row);
+  }
+  return rows;
 }
 
 const CHEMISTRY_HEADER_TOKENS = new Set([
@@ -663,12 +680,7 @@ export function parseAquariumCsv(
   sourceName = 'akvariumok.csv',
   tabName = 'Imported CSV'
 ): AquariumDataset {
-  const lines = csvText
-    .replace(/^\uFEFF/, '')
-    .split(/\r?\n/)
-    .filter((l) => l.trim().length > 0);
-
-  const rows = lines.map(splitCsvLine);
+  const rows = parseCsvMatrix(csvText);
   return (
     parseAquariumRows(rows, {
       tabName,

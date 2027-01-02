@@ -25,6 +25,7 @@ import {
 
 interface CorrelationsViewProps {
   filteredRecords: AquariumRecord[];
+  refactorCutoffDate?: string | null;
   isDark: boolean;
 }
 
@@ -52,6 +53,7 @@ const PRESETS: { label: string; x: ParamKey; y: ParamKey; z: ParamKey | 'none' }
 
 export const CorrelationsView: React.FC<CorrelationsViewProps> = ({
   filteredRecords,
+  refactorCutoffDate = null,
   isDark,
 }) => {
   const [xKey, setXKey] = useState<ParamKey>('GH');
@@ -90,16 +92,22 @@ export const CorrelationsView: React.FC<CorrelationsViewProps> = ({
       .filter((p): p is NonNullable<typeof p> => p !== null);
 
     if (colorMode === 'era') {
+      const preLabel = refactorCutoffDate
+        ? `Pre-Refactor (< ${refactorCutoffDate})`
+        : 'Earlier Half';
+      const postLabel = refactorCutoffDate
+        ? `Post-Refactor (≥ ${refactorCutoffDate})`
+        : 'Recent Half';
       return [
         {
           id: 'pre-refactor',
-          label: 'Pre-Refactor (≤ Feb 2025)',
+          label: preLabel,
           color: isDark ? '#F59E0B' : '#D97706',
           data: valid.filter((p) => p.era === 'pre-refactor'),
         },
         {
           id: 'post-refactor',
-          label: 'Post-Refactor (≥ Mar 2025)',
+          label: postLabel,
           color: isDark ? '#2DD4BF' : '#0D9488',
           data: valid.filter((p) => p.era === 'post-refactor'),
         },
@@ -117,7 +125,7 @@ export const CorrelationsView: React.FC<CorrelationsViewProps> = ({
       color: palette[i % palette.length],
       data: valid.filter((p) => p.year === yr),
     }));
-  }, [filteredRecords, xKey, yKey, zKey, colorMode, isDark]);
+  }, [filteredRecords, xKey, yKey, zKey, colorMode, isDark, refactorCutoffDate]);
 
   // Regression line two endpoints
   const regressionLine = useMemo(() => {
@@ -140,15 +148,22 @@ export const CorrelationsView: React.FC<CorrelationsViewProps> = ({
     ];
   }, [regression]);
 
-  // Compute full pairwise correlation matrix
+  // Compute full pairwise correlation matrix using symmetry (upper triangle only)
   const matrix = useMemo(() => {
-    return CORR_KEYS.map((rowKey) =>
-      CORR_KEYS.map((colKey) => {
-        if (rowKey === colKey) {
+    const pairCache = new Map<string, { r: number | null; n: number }>();
+    return CORR_KEYS.map((rowKey, rIdx) =>
+      CORR_KEYS.map((colKey, cIdx) => {
+        if (rIdx === cIdx) {
           return { rowKey, colKey, r: 1, n: filteredRecords.length };
         }
-        const res = computeCorrelation(filteredRecords, rowKey, colKey);
-        return { rowKey, colKey, r: res.r, n: res.n };
+        const cacheKey = rIdx < cIdx ? `${rowKey}:${colKey}` : `${colKey}:${rowKey}`;
+        let cached = pairCache.get(cacheKey);
+        if (!cached) {
+          const res = computeCorrelation(filteredRecords, rowKey, colKey);
+          cached = { r: res.r, n: res.n };
+          pairCache.set(cacheKey, cached);
+        }
+        return { rowKey, colKey, r: cached.r, n: cached.n };
       })
     );
   }, [filteredRecords]);

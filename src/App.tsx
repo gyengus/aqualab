@@ -1,5 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { User } from 'firebase/auth';
+import React, { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   BarChart3,
@@ -20,33 +19,33 @@ import {
   ParamKey,
   serializeDatasetToCsv,
 } from './data/aquariumData';
-import {
-  clearAccessToken,
-  googleSignIn,
-  initAuth,
-  logout,
-} from './services/googleAuth';
-import {
-  DriveSpreadsheetFile,
-  GoogleAuthExpiredError,
-  LoadedSpreadsheetWorkbook,
-  listDriveSpreadsheets,
-  loadSpreadsheetAquariums,
-  pickDefaultSpreadsheet,
-} from './services/googleSheetsService';
-import {
-  clearCachedWorkspace,
-  getRememberPreference,
-  loadCachedWorkspace,
-  saveCachedWorkspace,
-  setRememberPreference,
-} from './services/sessionCache';
 import { SignedOutLanding } from './components/SignedOutLanding';
-import { TrendsView } from './components/TrendsView';
-import { SmallMultiplesView } from './components/SmallMultiplesView';
-import { CorrelationsView } from './components/CorrelationsView';
-import { DistributionsView } from './components/DistributionsView';
-import { DataLedgerView } from './components/DataLedgerView';
+import { useTheme } from './hooks/useTheme';
+import { useDriveWorkspace } from './hooks/useDriveWorkspace';
+
+const TrendsView = React.lazy(() =>
+  import('./components/TrendsView').then((m) => ({ default: m.TrendsView }))
+);
+const SmallMultiplesView = React.lazy(() =>
+  import('./components/SmallMultiplesView').then((m) => ({
+    default: m.SmallMultiplesView,
+  }))
+);
+const CorrelationsView = React.lazy(() =>
+  import('./components/CorrelationsView').then((m) => ({
+    default: m.CorrelationsView,
+  }))
+);
+const DistributionsView = React.lazy(() =>
+  import('./components/DistributionsView').then((m) => ({
+    default: m.DistributionsView,
+  }))
+);
+const DataLedgerView = React.lazy(() =>
+  import('./components/DataLedgerView').then((m) => ({
+    default: m.DataLedgerView,
+  }))
+);
 
 type ViewId =
   | 'trends'
@@ -54,20 +53,6 @@ type ViewId =
   | 'correlations'
   | 'distributions'
   | 'ledger';
-
-const STORAGE_KEY_THEME = 'aqualab_theme_v1';
-const STORAGE_KEY_SPREADSHEET_ID = 'aqualab_drive_spreadsheet_id_v1';
-const STORAGE_KEY_TAB_NAME = 'aqualab_drive_tab_name_v1';
-
-function clearUserSelectionStorage(): void {
-  clearCachedWorkspace();
-  try {
-    localStorage.removeItem(STORAGE_KEY_SPREADSHEET_ID);
-    localStorage.removeItem(STORAGE_KEY_TAB_NAME);
-  } catch {
-    // Ignore storage errors
-  }
-}
 
 const NAV_ITEMS: {
   id: ViewId;
@@ -81,79 +66,51 @@ const NAV_ITEMS: {
   { id: 'ledger', label: 'Data Ledger', icon: Table2 },
 ];
 
+const ViewFallback: React.FC = () => (
+  <div className="space-y-4" aria-label="Loading visualization">
+    <div className="h-[420px] rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-6 animate-pulse flex flex-col justify-between">
+      <div className="h-4 w-56 bg-slate-200 dark:bg-slate-800 rounded" />
+      <div className="flex-1 my-6 bg-slate-100 dark:bg-slate-800/40 rounded" />
+      <div className="h-3 w-72 bg-slate-200 dark:bg-slate-800 rounded" />
+    </div>
+  </div>
+);
+
 export default function App() {
-  // Auth state (gated strictly behind real Google Workspace sign-in)
-  const [isCheckingAuth, setIsCheckingAuth] = useState(true);
-  const [needsAuth, setNeedsAuth] = useState(true);
-  const [token, setToken] = useState<string | null>(null);
-  const [user, setUser] = useState<User | null>(null);
-  const [rememberMe, setRememberMe] = useState<boolean>(() =>
-    getRememberPreference()
-  );
-  const [isLoggingIn, setIsLoggingIn] = useState(false);
-  const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const { isDark, toggleTheme } = useTheme();
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const showStatusNotice = useCallback((msg: string) => {
+    setStatusNotice(msg);
+  }, []);
 
-  const userRef = useRef<User | null>(null);
-  const rememberMeRef = useRef<boolean>(rememberMe);
-  const bootstrappedTokenRef = useRef<string | null>(null);
-  useEffect(() => {
-    userRef.current = user;
-  }, [user]);
-  useEffect(() => {
-    rememberMeRef.current = rememberMe;
-  }, [rememberMe]);
-
-  // Live Google Drive & Sheets workbook state
-  const [driveFiles, setDriveFiles] = useState<DriveSpreadsheetFile[]>([]);
-  const [selectedSpreadsheetId, setSelectedSpreadsheetId] = useState<string | null>(
-    () => {
-      try {
-        return localStorage.getItem(STORAGE_KEY_SPREADSHEET_ID);
-      } catch {
-        return null;
-      }
-    }
-  );
-  const [workbook, setWorkbook] = useState<LoadedSpreadsheetWorkbook | null>(null);
-  const [activeTabName, setActiveTabName] = useState<string | null>(() => {
-    try {
-      return localStorage.getItem(STORAGE_KEY_TAB_NAME);
-    } catch {
-      return null;
-    }
-  });
-  const [isLoadingDrive, setIsLoadingDrive] = useState(false);
-  const [driveError, setDriveError] = useState<string | null>(null);
+  const {
+    isCheckingAuth,
+    needsAuth,
+    token,
+    user,
+    rememberMe,
+    isLoggingIn,
+    authNotice,
+    driveFiles,
+    selectedSpreadsheetId,
+    workbook,
+    activeTabName,
+    isLoadingDrive,
+    driveError,
+    setWorkbook,
+    handleToggleRememberMe,
+    handleLogin,
+    handleSignOut,
+    handleSelectSpreadsheet: selectSpreadsheet,
+    handleSelectAquariumTab: selectAquariumTab,
+    handleRefreshFromDrive: refreshFromDrive,
+  } = useDriveWorkspace(showStatusNotice);
 
   // Dashboard interactive view state
   const [activeView, setActiveView] = useState<ViewId>('trends');
   const [timeRange, setTimeRange] = useState<string>('all');
   const [selectedParams, setSelectedParams] = useState<ParamKey[]>(['TDS', 'pH']);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [statusNotice, setStatusNotice] = useState<string | null>(null);
-
-  const [isDark, setIsDark] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem(STORAGE_KEY_THEME) === 'dark';
-    } catch {
-      return false;
-    }
-  });
-
-  // Sync dark mode class on <html>
-  useEffect(() => {
-    const root = document.documentElement;
-    if (isDark) {
-      root.classList.add('dark');
-    } else {
-      root.classList.remove('dark');
-    }
-    try {
-      localStorage.setItem(STORAGE_KEY_THEME, isDark ? 'dark' : 'light');
-    } catch {
-      // Ignore storage errors
-    }
-  }, [isDark]);
 
   // Auto-clear brief status toast
   useEffect(() => {
@@ -162,351 +119,10 @@ export default function App() {
     return () => clearTimeout(t);
   }, [statusNotice]);
 
-  // Handle 401 session expiry cleanly
-  const handleSessionExpired = useCallback(
-    (message?: string) => {
-      clearAccessToken();
-      bootstrappedTokenRef.current = null;
-      setToken(null);
-      if (workbook) {
-        setStatusNotice(
-          'Google Drive access token expired. Click Refresh to sync live updates.'
-        );
-      } else {
-        setNeedsAuth(true);
-        setAuthNotice(
-          message ??
-            'Your Google session expired. Please sign in again to load the latest data from Google Drive.'
-        );
-      }
-    },
-    [workbook]
-  );
-
-  // Load a specific spreadsheet's tabs from Google Sheets
-  const fetchSpreadsheet = useCallback(
-    async (
-      accessToken: string,
-      spreadsheetId: string,
-      modifiedTime?: string,
-      preferredTab?: string | null,
-      filesForCache?: DriveSpreadsheetFile[]
-    ) => {
-      setIsLoadingDrive(true);
-      setDriveError(null);
-      try {
-        const loaded = await loadSpreadsheetAquariums(
-          accessToken,
-          spreadsheetId,
-          modifiedTime
-        );
-        setWorkbook(loaded);
-        setSelectedSpreadsheetId(spreadsheetId);
-        try {
-          localStorage.setItem(STORAGE_KEY_SPREADSHEET_ID, spreadsheetId);
-        } catch {
-          // Ignore storage errors
-        }
-
-        if (loaded.aquariumTabs.length > 0) {
-          const matchedTab =
-            preferredTab &&
-            loaded.aquariumTabs.some((t) => t.tabName === preferredTab)
-              ? preferredTab
-              : loaded.aquariumTabs[0].tabName;
-          setActiveTabName(matchedTab);
-          try {
-            localStorage.setItem(STORAGE_KEY_TAB_NAME, matchedTab);
-          } catch {
-            // Ignore storage errors
-          }
-        } else {
-          setActiveTabName(null);
-        }
-
-        const currentUser = userRef.current;
-        if (currentUser && rememberMeRef.current) {
-          saveCachedWorkspace(
-            currentUser.uid,
-            currentUser.email,
-            filesForCache ?? driveFiles,
-            loaded
-          );
-        }
-        return loaded;
-      } catch (err) {
-        if (err instanceof GoogleAuthExpiredError) {
-          handleSessionExpired(err.message);
-          return null;
-        }
-        const msg =
-          err instanceof Error
-            ? err.message
-            : 'Failed to load spreadsheet from Google Sheets.';
-        setDriveError(msg);
-        return null;
-      } finally {
-        setIsLoadingDrive(false);
-      }
-    },
-    [driveFiles, handleSessionExpired]
-  );
-
-  // Startup Drive bootstrap: list spreadsheets, pick the latest/preferred aquarium sheet, and load its aquarium tabs
-  const bootstrapFromDrive = useCallback(
-    async (accessToken: string, activeUser?: User | null) => {
-      bootstrappedTokenRef.current = accessToken;
-      setIsLoadingDrive(true);
-      setDriveError(null);
-      try {
-        const files = await listDriveSpreadsheets(accessToken);
-        setDriveFiles(files);
-
-        if (files.length === 0) {
-          setWorkbook(null);
-          setActiveTabName(null);
-          setIsLoadingDrive(false);
-          return;
-        }
-
-        let storedSheetId: string | null = null;
-        let storedTab: string | null = null;
-        try {
-          storedSheetId = localStorage.getItem(STORAGE_KEY_SPREADSHEET_ID);
-          storedTab = localStorage.getItem(STORAGE_KEY_TAB_NAME);
-        } catch {
-          // Ignore storage errors
-        }
-
-        const primaryFile = pickDefaultSpreadsheet(files, storedSheetId);
-        if (!primaryFile) {
-          setIsLoadingDrive(false);
-          return;
-        }
-
-        const loaded = await fetchSpreadsheet(
-          accessToken,
-          primaryFile.id,
-          primaryFile.modifiedTime,
-          storedTab,
-          files
-        );
-
-        // If no stored preference and the default file had no aquarium tabs,
-        // inspect up to 2 additional recently modified spreadsheets automatically.
-        if (loaded && loaded.aquariumTabs.length === 0 && !storedSheetId) {
-          const candidates = files
-            .filter((f) => f.id !== primaryFile.id)
-            .slice(0, 2);
-          for (const candidate of candidates) {
-            const alt = await loadSpreadsheetAquariums(
-              accessToken,
-              candidate.id,
-              candidate.modifiedTime
-            );
-            if (alt.aquariumTabs.length > 0) {
-              setWorkbook(alt);
-              setSelectedSpreadsheetId(candidate.id);
-              setActiveTabName(alt.aquariumTabs[0].tabName);
-              try {
-                localStorage.setItem(STORAGE_KEY_SPREADSHEET_ID, candidate.id);
-                localStorage.setItem(
-                  STORAGE_KEY_TAB_NAME,
-                  alt.aquariumTabs[0].tabName
-                );
-              } catch {
-                // Ignore storage errors
-              }
-              const targetUser = activeUser ?? userRef.current;
-              if (targetUser && rememberMeRef.current) {
-                saveCachedWorkspace(
-                  targetUser.uid,
-                  targetUser.email,
-                  files,
-                  alt
-                );
-              }
-              break;
-            }
-          }
-        }
-      } catch (err) {
-        if (err instanceof GoogleAuthExpiredError) {
-          handleSessionExpired(err.message);
-          return;
-        }
-        const msg =
-          err instanceof Error
-            ? err.message
-            : 'Could not list spreadsheets from Google Drive.';
-        setDriveError(msg);
-      } finally {
-        setIsLoadingDrive(false);
-      }
-    },
-    [fetchSpreadsheet, handleSessionExpired]
-  );
-
-  // Initialize Firebase Auth listener on mount
-  useEffect(() => {
-    const unsubscribe = initAuth((authUser, authToken) => {
-      if (!authUser) {
-        clearUserSelectionStorage();
-        userRef.current = null;
-        setUser(null);
-        setToken(null);
-        setWorkbook(null);
-        setDriveFiles([]);
-        setSelectedSpreadsheetId(null);
-        setActiveTabName(null);
-        setNeedsAuth(true);
-        setIsCheckingAuth(false);
-        return;
-      }
-
-      userRef.current = authUser;
-      setUser(authUser);
-
-      if (authToken) {
-        setToken(authToken);
-        setNeedsAuth(false);
-        setIsCheckingAuth(false);
-        return;
-      }
-
-      // Firebase remembers the user across reloads; restore cached Drive snapshot if available
-      const cached = rememberMeRef.current
-        ? loadCachedWorkspace(authUser.uid)
-        : null;
-      if (cached) {
-        setDriveFiles(cached.driveFiles);
-        setWorkbook(cached.workbook);
-        setSelectedSpreadsheetId(cached.workbook.spreadsheetId);
-        let storedTab: string | null = null;
-        try {
-          storedTab = localStorage.getItem(STORAGE_KEY_TAB_NAME);
-        } catch {
-          // Ignore storage errors
-        }
-        const tabs = cached.workbook.aquariumTabs;
-        const matchedTab =
-          storedTab && tabs.some((t) => t.tabName === storedTab)
-            ? storedTab
-            : tabs[0]?.tabName ?? null;
-        setActiveTabName(matchedTab);
-        setToken(null);
-        setNeedsAuth(false);
-        setIsCheckingAuth(false);
-      } else {
-        setToken(null);
-        setNeedsAuth(true);
-        setIsCheckingAuth(false);
-      }
-    });
-    return unsubscribe;
-  }, []);
-
-  // Automatically load the latest data from Drive whenever we have a valid access token
-  useEffect(() => {
-    if (
-      !needsAuth &&
-      token &&
-      bootstrappedTokenRef.current !== token &&
-      !workbook &&
-      !isLoadingDrive &&
-      !driveError
-    ) {
-      void bootstrapFromDrive(token, userRef.current);
-    }
-  }, [needsAuth, token, workbook, isLoadingDrive, driveError, bootstrapFromDrive]);
-
-  const handleToggleRememberMe = (next: boolean) => {
-    setRememberMe(next);
-    rememberMeRef.current = next;
-    setRememberPreference(next);
-  };
-
-  const handleLogin = async (options?: {
-    loginHint?: string | null;
-    promptAccountSelect?: boolean;
-  }) => {
-    setIsLoggingIn(true);
-    setAuthNotice(null);
-    try {
-      const result = await googleSignIn({
-        loginHint: options?.loginHint,
-        promptAccountSelect: options?.promptAccountSelect,
-        rememberMe: rememberMeRef.current,
-      });
-      userRef.current = result.user;
-      setUser(result.user);
-      setToken(result.accessToken);
-      setNeedsAuth(false);
-      setWorkbook(null);
-      setDriveError(null);
-      await bootstrapFromDrive(result.accessToken, result.user);
-    } catch {
-      setAuthNotice(
-        'Sign-in was cancelled or blocked. Please allow pop-ups and try again.'
-      );
-    } finally {
-      setIsLoggingIn(false);
-    }
-  };
-
-  // Obtain a fresh in-memory Drive token in place when the user triggers a live Drive action
-  const ensureDriveAccessToken = async (): Promise<string | null> => {
-    if (token) return token;
-    try {
-      const result = await googleSignIn({
-        loginHint: userRef.current?.email,
-        rememberMe: rememberMeRef.current,
-      });
-      userRef.current = result.user;
-      setUser(result.user);
-      setToken(result.accessToken);
-      return result.accessToken;
-    } catch {
-      if (workbook) {
-        setStatusNotice(
-          'Google Drive sync was cancelled. Showing your cached data.'
-        );
-      } else {
-        setNeedsAuth(true);
-        setAuthNotice(
-          'Sign-in was cancelled or blocked. Please allow pop-ups and try again.'
-        );
-      }
-      return null;
-    }
-  };
-
-  const handleSignOut = async () => {
-    clearUserSelectionStorage();
-    bootstrappedTokenRef.current = null;
-    await logout();
-    userRef.current = null;
-    setUser(null);
-    setToken(null);
-    setWorkbook(null);
-    setDriveFiles([]);
-    setSelectedSpreadsheetId(null);
-    setActiveTabName(null);
-    setNeedsAuth(true);
-  };
-
   const handleSelectSpreadsheet = async (newId: string) => {
     if (!newId) return;
-    const activeToken = await ensureDriveAccessToken();
-    if (!activeToken) return;
-    const file = driveFiles.find((f) => f.id === newId);
     setTimeRange('all');
-    const loaded = await fetchSpreadsheet(
-      activeToken,
-      newId,
-      file?.modifiedTime,
-      null
-    );
+    const loaded = await selectSpreadsheet(newId);
     if (loaded) {
       setStatusNotice(
         `Loaded "${loaded.spreadsheetName}" (${loaded.aquariumTabs.length} aquarium tab${
@@ -517,32 +133,14 @@ export default function App() {
   };
 
   const handleSelectAquariumTab = (tabName: string) => {
-    setActiveTabName(tabName);
+    selectAquariumTab(tabName);
     setTimeRange('all');
-    try {
-      localStorage.setItem(STORAGE_KEY_TAB_NAME, tabName);
-    } catch {
-      // Ignore storage errors
-    }
   };
 
   const handleRefreshFromDrive = async () => {
-    const activeToken = await ensureDriveAccessToken();
-    if (!activeToken) return;
-    if (selectedSpreadsheetId && driveFiles.length > 0) {
-      const file = driveFiles.find((f) => f.id === selectedSpreadsheetId);
-      const loaded = await fetchSpreadsheet(
-        activeToken,
-        selectedSpreadsheetId,
-        file?.modifiedTime,
-        activeTabName
-      );
-      if (loaded) {
-        setStatusNotice(`Refreshed "${loaded.spreadsheetName}" from Google Drive.`);
-      }
-    } else {
-      await bootstrapFromDrive(activeToken, userRef.current);
-      setStatusNotice('Refreshed aquarium data from Google Drive.');
+    const loaded = await refreshFromDrive();
+    if (loaded) {
+      setStatusNotice(`Refreshed "${loaded.spreadsheetName}" from Google Drive.`);
     }
   };
 
@@ -644,7 +242,9 @@ export default function App() {
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-    setStatusNotice(`Exported ${filteredRecords.length} rows from "${activeDataset.tabName}".`);
+    setStatusNotice(
+      `Exported ${filteredRecords.length} rows from "${activeDataset.tabName}".`
+    );
   };
 
   // Local in-session preview append (read-only Drive scopes; does not modify Google Sheet)
@@ -692,7 +292,7 @@ export default function App() {
         isSigningIn={isLoggingIn}
         notice={authNotice}
         isDark={isDark}
-        onToggleTheme={() => setIsDark((d) => !d)}
+        onToggleTheme={toggleTheme}
       />
     );
   }
@@ -984,7 +584,7 @@ export default function App() {
 
             <button
               type="button"
-              onClick={() => setIsDark((d) => !d)}
+              onClick={toggleTheme}
               className="p-2 rounded-md border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
               aria-label={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
               title={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
@@ -1010,7 +610,7 @@ export default function App() {
 
         {/* Active Visualization Workspace */}
         <main className="flex-1 p-4 sm:p-6 max-w-[1440px] w-full mx-auto space-y-5">
-          {/* Quick Inline Aquarium Tab Switcher Bar (when multiple aquarium tabs are detected) */}
+          {/* Quick Inline Aquarium Tab Switcher Bar */}
           {workbook && workbook.aquariumTabs.length > 1 && (
             <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg px-4 py-2.5">
               <div className="flex items-center gap-2 overflow-x-auto">
@@ -1067,11 +667,7 @@ export default function App() {
                   </div>
                 ))}
               </div>
-              <div className="h-[420px] rounded-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-6 animate-pulse flex flex-col justify-between">
-                <div className="h-4 w-56 bg-slate-200 dark:bg-slate-800 rounded" />
-                <div className="flex-1 my-6 bg-slate-100 dark:bg-slate-800/40 rounded" />
-                <div className="h-3 w-72 bg-slate-200 dark:bg-slate-800 rounded" />
-              </div>
+              <ViewFallback />
             </div>
           )}
 
@@ -1103,7 +699,7 @@ export default function App() {
             </div>
           )}
 
-          {/* Empty State: Connected, no Drive spreadsheets or selected spreadsheet has no aquarium tabs */}
+          {/* Empty State */}
           {!isLoadingDrive && !driveError && !activeDataset && (
             <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-lg p-8 text-center max-w-xl mx-auto space-y-4">
               <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
@@ -1145,7 +741,7 @@ export default function App() {
 
           {/* Populated Live Views */}
           {activeDataset && (
-            <>
+            <Suspense fallback={<ViewFallback />}>
               {activeView === 'trends' && (
                 <TrendsView
                   dataset={activeDataset}
@@ -1169,6 +765,7 @@ export default function App() {
               {activeView === 'correlations' && (
                 <CorrelationsView
                   filteredRecords={filteredRecords}
+                  refactorCutoffDate={activeDataset.refactorCutoffDate}
                   isDark={isDark}
                 />
               )}
@@ -1190,7 +787,7 @@ export default function App() {
                   onAddRecord={handleAddRecord}
                 />
               )}
-            </>
+            </Suspense>
           )}
         </main>
       </div>
