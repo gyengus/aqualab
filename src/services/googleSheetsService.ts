@@ -34,15 +34,28 @@ async function workspaceFetch(url: string, accessToken: string): Promise<Respons
   }
 
   if (!res.ok) {
-    let detail = '';
-    try {
-      const json = await res.json();
-      detail = json?.error?.message || '';
-    } catch {
-      // Ignore parse error
+    if (res.status === 403) {
+      throw new Error(
+        'Access denied by Google API. Please verify your Google Drive permissions.'
+      );
+    }
+    if (res.status === 404) {
+      throw new Error(
+        'The requested Google Spreadsheet was not found or is no longer accessible.'
+      );
+    }
+    if (res.status === 429) {
+      throw new Error(
+        'Google API rate limit exceeded. Please wait a moment and try again.'
+      );
+    }
+    if (res.status >= 500) {
+      throw new Error(
+        `Google API is temporarily unavailable (${res.status} ${res.statusText}).`
+      );
     }
     throw new Error(
-      detail || `Google API request failed (${res.status} ${res.statusText})`
+      `Google API request failed (${res.status} ${res.statusText})`
     );
   }
 
@@ -146,38 +159,48 @@ export async function loadSpreadsheetAquariums(
     };
   }
 
-  // 2. Batch-fetch all visible tab cell values in one API call
-  const rangeParams = visibleSheets
-    .map((s) => `ranges=${encodeURIComponent(escapeSheetTitleForA1(s.title))}`)
-    .join('&');
+  // 2. Batch-fetch visible tab cell values in bounded chunks to stay within URL and memory limits
+  const MAX_VISIBLE_TABS = 30;
+  const BATCH_CHUNK_SIZE = 15;
+  const sheetsToInspect = visibleSheets.slice(0, MAX_VISIBLE_TABS);
+  const skippedOverflowTabs = visibleSheets
+    .slice(MAX_VISIBLE_TABS)
+    .map((s) => s.title);
 
-  const batchUrl = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
-    spreadsheetId
-  )}/values:batchGet?${rangeParams}&valueRenderOption=FORMATTED_VALUE`;
-
-  const batchRes = await workspaceFetch(batchUrl, accessToken);
-  const batchJson = (await batchRes.json()) as {
-    valueRanges?: { range?: string; values?: string[][] }[];
-  };
-
-  const valueRanges = batchJson.valueRanges ?? [];
   const aquariumTabs: AquariumDataset[] = [];
-  const ignoredTabNames: string[] = [...hiddenTabNames];
+  const ignoredTabNames: string[] = [...hiddenTabNames, ...skippedOverflowTabs];
 
-  visibleSheets.forEach((sheet, idx) => {
-    const rows = valueRanges[idx]?.values ?? [];
-    const parsed = parseAquariumRows(rows, {
-      tabName: sheet.title,
-      sourceName: spreadsheetName,
-      strictAquariumCheck: true,
+  for (let offset = 0; offset < sheetsToInspect.length; offset += BATCH_CHUNK_SIZE) {
+    const chunk = sheetsToInspect.slice(offset, offset + BATCH_CHUNK_SIZE);
+    const rangeParams = chunk
+      .map((s) => `ranges=${encodeURIComponent(escapeSheetTitleForA1(s.title))}`)
+      .join('&');
+
+    const batchUrl = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+      spreadsheetId
+    )}/values:batchGet?${rangeParams}&valueRenderOption=FORMATTED_VALUE`;
+
+    const batchRes = await workspaceFetch(batchUrl, accessToken);
+    const batchJson = (await batchRes.json()) as {
+      valueRanges?: { range?: string; values?: string[][] }[];
+    };
+
+    const valueRanges = batchJson.valueRanges ?? [];
+    chunk.forEach((sheet, idx) => {
+      const rows = valueRanges[idx]?.values ?? [];
+      const parsed = parseAquariumRows(rows, {
+        tabName: sheet.title,
+        sourceName: spreadsheetName,
+        strictAquariumCheck: true,
+      });
+
+      if (parsed && parsed.records.length > 0) {
+        aquariumTabs.push(parsed);
+      } else {
+        ignoredTabNames.push(sheet.title);
+      }
     });
-
-    if (parsed && parsed.records.length > 0) {
-      aquariumTabs.push(parsed);
-    } else {
-      ignoredTabNames.push(sheet.title);
-    }
-  });
+  }
 
   return {
     spreadsheetId,

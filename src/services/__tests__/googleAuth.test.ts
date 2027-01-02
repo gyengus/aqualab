@@ -140,4 +140,38 @@ describe('googleAuth', () => {
     authMod.clearAccessToken();
     expect(authMod.getAccessToken()).toBeNull();
   });
+
+  // Verifies logout revokes the Google OAuth access token via POST body and still signs out on network error
+  it('revokes in-memory OAuth token on logout and still signs out if revoke fails', async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response('', { status: 200 }));
+    mockSignInWithPopup.mockResolvedValueOnce({ user: { uid: 'u1' } });
+    mockCredentialFromResult.mockReturnValueOnce({ accessToken: 'revoke-me' });
+
+    const authMod = await import('../googleAuth');
+    await authMod.googleSignIn();
+    await authMod.logout();
+
+    expect(fetchSpy).toHaveBeenCalledWith(
+      'https://oauth2.googleapis.com/revoke',
+      expect.objectContaining({
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      })
+    );
+    const body = fetchSpy.mock.calls[0][1]?.body as URLSearchParams;
+    expect(body.get('token')).toBe('revoke-me');
+    expect(mockSignOut).toHaveBeenCalledTimes(1);
+    expect(authMod.getAccessToken()).toBeNull();
+
+    // Even if revoke fails, signOut must still complete
+    fetchSpy.mockRejectedValueOnce(new Error('network down'));
+    mockSignInWithPopup.mockResolvedValueOnce({ user: { uid: 'u1' } });
+    mockCredentialFromResult.mockReturnValueOnce({ accessToken: 'revoke-fail' });
+    await authMod.googleSignIn();
+    await authMod.logout();
+    expect(mockSignOut).toHaveBeenCalledTimes(2);
+    expect(authMod.getAccessToken()).toBeNull();
+  });
 });

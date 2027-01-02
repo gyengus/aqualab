@@ -41,8 +41,8 @@ describe('listDriveSpreadsheets', () => {
     expect(await listDriveSpreadsheets('tok')).toEqual([]);
   });
 
-  // Verifies 401 maps to GoogleAuthExpiredError and other HTTP errors surface API message
-  it('throws GoogleAuthExpiredError on 401 and Error with detail on other failures', async () => {
+  // Verifies 401 maps to GoogleAuthExpiredError and other HTTP errors return sanitized messages
+  it('throws GoogleAuthExpiredError on 401 and sanitized errors on other failures', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
       mockJsonResponse({ error: { message: 'Invalid Credentials' } }, 401, 'Unauthorized')
     );
@@ -51,15 +51,31 @@ describe('listDriveSpreadsheets', () => {
     );
 
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
-      mockJsonResponse({ error: { message: 'Quota exceeded' } }, 429, 'Too Many Requests')
+      mockJsonResponse({ error: { message: 'Internal quota detail' } }, 429, 'Too Many Requests')
     );
-    await expect(listDriveSpreadsheets('tok')).rejects.toThrow('Quota exceeded');
+    await expect(listDriveSpreadsheets('tok')).rejects.toThrow(
+      'Google API rate limit exceeded. Please wait a moment and try again.'
+    );
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response('forbidden', { status: 403, statusText: 'Forbidden' })
+    );
+    await expect(listDriveSpreadsheets('tok')).rejects.toThrow(
+      'Access denied by Google API. Please verify your Google Drive permissions.'
+    );
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response('not found', { status: 404, statusText: 'Not Found' })
+    );
+    await expect(listDriveSpreadsheets('tok')).rejects.toThrow(
+      'The requested Google Spreadsheet was not found or is no longer accessible.'
+    );
 
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
       new Response('bad gateway', { status: 502, statusText: 'Bad Gateway' })
     );
     await expect(listDriveSpreadsheets('tok')).rejects.toThrow(
-      'Google API request failed (502 Bad Gateway)'
+      'Google API is temporarily unavailable (502 Bad Gateway).'
     );
   });
 });
@@ -139,5 +155,23 @@ describe('loadSpreadsheetAquariums', () => {
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(wb.aquariumTabs).toEqual([]);
     expect(wb.ignoredTabNames).toEqual(['Old']);
+  });
+
+  // Verifies large spreadsheets chunk batchGet requests and cap inspected tabs
+  it('chunks batchGet requests and skips overflow tabs beyond the safety cap', async () => {
+    const sheets = Array.from({ length: 32 }, (_, i) => ({
+      properties: { title: `Tab ${i + 1}`, hidden: false },
+    }));
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(mockJsonResponse({ properties: { title: 'Huge' }, sheets }))
+      .mockResolvedValueOnce(mockJsonResponse({ valueRanges: [] }))
+      .mockResolvedValueOnce(mockJsonResponse({ valueRanges: [] }));
+
+    const wb = await loadSpreadsheetAquariums('tok', 'sheet-huge');
+    // 1 metadata call + 2 chunked batchGet calls (15 + 15 = 30 tabs); 2 overflow tabs ignored
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
+    expect(wb.ignoredTabNames).toContain('Tab 31');
+    expect(wb.ignoredTabNames).toContain('Tab 32');
   });
 });

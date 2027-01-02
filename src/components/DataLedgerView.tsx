@@ -12,6 +12,7 @@ import {
   ParamKey,
   PrimaryParamKey,
   computeDerived,
+  normalizeSheetDate,
   parseCell,
   REFACTOR_CUTOFF_DATE,
 } from '../data/aquariumData';
@@ -129,7 +130,8 @@ export const DataLedgerView: React.FC<DataLedgerViewProps> = ({
 
   const handleSubmitNew = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(newDate)) return;
+    const normalizedDate = normalizeSheetDate(newDate);
+    if (!normalizedDate) return;
 
     const parsedRaw = {
       NO2: parseCell(formVals.NO2),
@@ -153,12 +155,12 @@ export const DataLedgerView: React.FC<DataLedgerViewProps> = ({
 
     const cutoff = refactorCutoffDate ?? REFACTOR_CUTOFF_DATE;
     const rec: AquariumRecord = {
-      id: `${newDate}-${Date.now()}`,
-      date: newDate,
-      timestamp: Date.parse(`${newDate}T12:00:00Z`),
-      year: Number(newDate.slice(0, 4)),
-      monthKey: newDate.slice(0, 7),
-      era: newDate < cutoff ? 'pre-refactor' : 'post-refactor',
+      id: `${normalizedDate}-${Date.now()}`,
+      date: normalizedDate,
+      timestamp: Date.parse(`${normalizedDate}T12:00:00Z`),
+      year: Number(normalizedDate.slice(0, 4)),
+      monthKey: normalizedDate.slice(0, 7),
+      era: normalizedDate < cutoff ? 'pre-refactor' : 'post-refactor',
       NO2: parsedRaw.NO2.value,
       NO3: parsedRaw.NO3.value,
       PO4: parsedRaw.PO4.value,
@@ -315,6 +317,7 @@ export const DataLedgerView: React.FC<DataLedgerViewProps> = ({
                   </span>
                   <input
                     type="text"
+                    maxLength={16}
                     value={formVals[col]}
                     onChange={(e) =>
                       setFormVals((prev) => ({
@@ -332,6 +335,7 @@ export const DataLedgerView: React.FC<DataLedgerViewProps> = ({
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
               <input
                 type="text"
+                maxLength={300}
                 value={newNote}
                 onChange={(e) => setNewNote(e.target.value)}
                 placeholder="Optional note (e.g., Filter maintenance, dosing change)..."

@@ -2,5 +2,5 @@
   "name": "AquaLab — Aquarium Water Chemistry Dashboard",
   "description": "Interactive multi-view data visualization workbench for planted aquarium water parameter logs, trends, correlations, distributions, and dosing analytics.",
   "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "majorCapabilities": []
 }

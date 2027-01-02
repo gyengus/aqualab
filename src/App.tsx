@@ -59,6 +59,16 @@ const STORAGE_KEY_THEME = 'aqualab_theme_v1';
 const STORAGE_KEY_SPREADSHEET_ID = 'aqualab_drive_spreadsheet_id_v1';
 const STORAGE_KEY_TAB_NAME = 'aqualab_drive_tab_name_v1';
 
+function clearUserSelectionStorage(): void {
+  clearCachedWorkspace();
+  try {
+    localStorage.removeItem(STORAGE_KEY_SPREADSHEET_ID);
+    localStorage.removeItem(STORAGE_KEY_TAB_NAME);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 const NAV_ITEMS: {
   id: ViewId;
   label: string;
@@ -341,12 +351,13 @@ export default function App() {
   useEffect(() => {
     const unsubscribe = initAuth((authUser, authToken) => {
       if (!authUser) {
-        clearCachedWorkspace();
+        clearUserSelectionStorage();
         userRef.current = null;
         setUser(null);
         setToken(null);
         setWorkbook(null);
         setDriveFiles([]);
+        setSelectedSpreadsheetId(null);
         setActiveTabName(null);
         setNeedsAuth(true);
         setIsCheckingAuth(false);
@@ -434,8 +445,7 @@ export default function App() {
       setWorkbook(null);
       setDriveError(null);
       await bootstrapFromDrive(result.accessToken, result.user);
-    } catch (err) {
-      console.error('Google sign-in failed:', err);
+    } catch {
       setAuthNotice(
         'Sign-in was cancelled or blocked. Please allow pop-ups and try again.'
       );
@@ -456,8 +466,7 @@ export default function App() {
       setUser(result.user);
       setToken(result.accessToken);
       return result.accessToken;
-    } catch (err) {
-      console.error('Google Drive reconnect failed:', err);
+    } catch {
       if (workbook) {
         setStatusNotice(
           'Google Drive sync was cancelled. Showing your cached data.'
@@ -473,7 +482,7 @@ export default function App() {
   };
 
   const handleSignOut = async () => {
-    clearCachedWorkspace();
+    clearUserSelectionStorage();
     bootstrappedTokenRef.current = null;
     await logout();
     userRef.current = null;
@@ -481,6 +490,7 @@ export default function App() {
     setToken(null);
     setWorkbook(null);
     setDriveFiles([]);
+    setSelectedSpreadsheetId(null);
     setActiveTabName(null);
     setNeedsAuth(true);
   };

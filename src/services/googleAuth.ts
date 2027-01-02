@@ -120,6 +120,18 @@ export const clearAccessToken = (): void => {
 };
 
 export const logout = async (): Promise<void> => {
+  const tokenToRevoke = cachedAccessToken;
   cachedAccessToken = null;
+  if (tokenToRevoke) {
+    try {
+      await fetch('https://oauth2.googleapis.com/revoke', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ token: tokenToRevoke }),
+      });
+    } catch {
+      // Best-effort revocation; always proceed with Firebase sign-out
+    }
+  }
   await getFirebaseAuth().signOut();
 };

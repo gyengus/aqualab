@@ -273,4 +273,37 @@ describe('parseAquariumCsv & serializeDatasetToCsv', () => {
     };
     expect(serializeDatasetToCsv(withNewline)).toContain('"Line 1\nLine 2"');
   });
+
+  // Verifies CSV formula injection is neutralized in raw chemistry cells and text fields alike
+  it('neutralizes formula prefixes and quotes commas in raw measurement cells', () => {
+    const parsed = parseAquariumRows(
+      [
+        ['Dátum', 'NO2', 'NO3', 'PO4', 'Fe', 'K', 'GH', 'KH', 'pH', 'TDS', 'Megjegyzés'],
+        [
+          '2025-03-01',
+          '10,=cmd',
+          '=HYPERLINK("http://evil")',
+          '-2+3+cmd',
+          '+1+1',
+          '@SUM(1)',
+          '-',
+          '-0.5',
+          '6.8',
+          '180',
+          '-2+cmd',
+        ],
+      ],
+      { tabName: 'Tank', sourceName: 'attack.sheet' }
+    )!;
+    const serialized = serializeDatasetToCsv(parsed);
+
+    expect(serialized).toContain('"10,=cmd"');
+    expect(serialized).toContain('"\'=HYPERLINK(""http://evil"")"');
+    expect(serialized).toContain("'-2+3+cmd");
+    expect(serialized).toContain("'+1+1");
+    expect(serialized).toContain("'@SUM(1)");
+    expect(serialized).toContain(',-,');
+    expect(serialized).toContain(',-0.5,');
+    expect(serialized).toContain("'-2+cmd");
+  });
 });

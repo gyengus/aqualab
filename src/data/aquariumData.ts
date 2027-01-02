@@ -688,31 +688,33 @@ export function parseAquariumCsv(
 }
 
 export function serializeDatasetToCsv(dataset: AquariumDataset): string {
-  const escapeText = (s: string) => {
-    const guarded = /^[=+@]/.test(s) ? `'${s}` : s;
+  const escapeCsvCell = (s: string) => {
+    const isSafeNumericOrDash = s === '-' || /^-?\d+([.,]\d+)?$/.test(s.trim());
+    const needsFormulaGuard = !isSafeNumericOrDash && /^[\s]*[=+\-@\t\r]/.test(s);
+    const guarded = needsFormulaGuard ? `'${s}` : s;
     return /[",\r\n]/.test(guarded)
       ? `"${guarded.replace(/"/g, '""')}"`
       : guarded;
   };
-  const header1 = `Akvárium:,${escapeText(dataset.tankVolume)},Vízcsere:,${escapeText(dataset.waterChange)},,,,,,,,,`;
+  const header1 = `Akvárium:,${escapeCsvCell(dataset.tankVolume)},Vízcsere:,${escapeCsvCell(dataset.waterChange)},,,,,,,,,`;
   const header2 =
     'Dátum,NO2,NO3,PO4,Fe,K,GH,KH,pH,TDS,Megjegyzés,Növénytáp adagolás,';
   const rows = dataset.records.map((r, idx) => {
     const dose = dataset.dosing[idx];
     return [
-      r.date,
-      r.raw.NO2.raw,
-      r.raw.NO3.raw,
-      r.raw.PO4.raw,
-      r.raw.Fe.raw,
-      r.raw.K.raw,
-      r.raw.GH.raw,
-      r.raw.KH.raw,
-      r.raw.pH.raw,
-      r.raw.TDS.raw,
-      escapeText(r.note),
-      dose ? escapeText(dose.product) : '',
-      dose ? escapeText(dose.dosage) : '',
+      escapeCsvCell(r.date),
+      escapeCsvCell(r.raw.NO2.raw),
+      escapeCsvCell(r.raw.NO3.raw),
+      escapeCsvCell(r.raw.PO4.raw),
+      escapeCsvCell(r.raw.Fe.raw),
+      escapeCsvCell(r.raw.K.raw),
+      escapeCsvCell(r.raw.GH.raw),
+      escapeCsvCell(r.raw.KH.raw),
+      escapeCsvCell(r.raw.pH.raw),
+      escapeCsvCell(r.raw.TDS.raw),
+      escapeCsvCell(r.note),
+      dose ? escapeCsvCell(dose.product) : '',
+      dose ? escapeCsvCell(dose.dosage) : '',
     ].join(',');
   });
   return [header1, header2, ...rows].join('\n');

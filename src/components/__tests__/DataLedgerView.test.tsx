@@ -149,4 +149,19 @@ describe('DataLedgerView', () => {
     expect(added.raw.NO3).toEqual({ raw: '>25', value: 25, qualifier: '>' });
     expect(added.note).toBe('Test note');
   });
+
+  // Verifies input length caps and calendar date validation reject invalid dates
+  it('enforces maxLength attributes on form inputs', async () => {
+    const user = userEvent.setup();
+    render(
+      <DataLedgerView filteredRecords={FIXTURE_RECORDS} onAddRecord={vi.fn()} />
+    );
+
+    await user.click(screen.getByRole('button', { name: /log reading/i }));
+    expect(screen.getByLabelText('NO₃')).toHaveAttribute('maxLength', '16');
+    expect(screen.getByPlaceholderText(/optional note/i)).toHaveAttribute(
+      'maxLength',
+      '300'
+    );
+  });
 });

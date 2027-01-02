@@ -14,6 +14,7 @@ import {
 
 const SAMPLE_FILES: DriveSpreadsheetFile[] = [
   { id: 'sheet-1', name: 'Akvárium napló', modifiedTime: '2025-05-01T10:00:00Z' },
+  { id: 'sheet-private', name: 'Private Tax Return', modifiedTime: '2025-05-02T10:00:00Z' },
 ];
 
 const SAMPLE_WORKBOOK: LoadedSpreadsheetWorkbook = {
@@ -25,8 +26,13 @@ const SAMPLE_WORKBOOK: LoadedSpreadsheetWorkbook = {
 };
 
 describe('sessionCache', () => {
-  // Verifies remember preference defaults to true and clears cached workspace when turned off
-  it('defaults remember preference to true and clears cache when disabled', () => {
+  // Verifies remember preference defaults to false (opt-in) and clears cached workspace when turned off
+  it('defaults remember preference to false and clears cache when disabled', () => {
+    expect(getRememberPreference()).toBe(false);
+    saveCachedWorkspace('uid-1', 'a@b.com', SAMPLE_FILES, SAMPLE_WORKBOOK);
+    expect(loadCachedWorkspace('uid-1')).toBeNull();
+
+    setRememberPreference(true);
     expect(getRememberPreference()).toBe(true);
     saveCachedWorkspace('uid-1', 'a@b.com', SAMPLE_FILES, SAMPLE_WORKBOOK);
     expect(loadCachedWorkspace('uid-1')).not.toBeNull();
@@ -36,20 +42,23 @@ describe('sessionCache', () => {
     expect(loadCachedWorkspace('uid-1')).toBeNull();
   });
 
-  // Verifies cached workspace never contains OAuth access tokens and restores for matching UID
-  it('saves and loads workspace snapshot by uid without storing access tokens', () => {
+  // Verifies cached workspace never contains OAuth tokens or unrelated Drive files
+  it('saves only active spreadsheet metadata by uid without storing access tokens', () => {
+    setRememberPreference(true);
     saveCachedWorkspace('uid-123', 'user@example.com', SAMPLE_FILES, SAMPLE_WORKBOOK);
     const raw = localStorage.getItem('aqualab_cached_workspace_v1') ?? '';
     expect(raw).not.toContain('accessToken');
+    expect(raw).not.toContain('Private Tax Return');
 
     const loaded = loadCachedWorkspace('uid-123');
     expect(loaded?.uid).toBe('uid-123');
     expect(loaded?.workbook.spreadsheetId).toBe('sheet-1');
-    expect(loaded?.driveFiles).toHaveLength(1);
+    expect(loaded?.driveFiles).toEqual([SAMPLE_FILES[0]]);
   });
 
   // Verifies cross-account isolation: mismatched uid invalidates and removes cached data
   it('rejects and clears cached workspace when uid does not match', () => {
+    setRememberPreference(true);
     saveCachedWorkspace('uid-owner', 'owner@example.com', SAMPLE_FILES, SAMPLE_WORKBOOK);
     expect(loadCachedWorkspace('uid-other')).toBeNull();
     expect(localStorage.getItem('aqualab_cached_workspace_v1')).toBeNull();
@@ -61,6 +70,7 @@ describe('sessionCache', () => {
     const start = new Date('2025-05-01T00:00:00Z');
     vi.setSystemTime(start);
 
+    setRememberPreference(true);
     saveCachedWorkspace('uid-1', null, SAMPLE_FILES, SAMPLE_WORKBOOK);
     vi.advanceTimersByTime(REMEMBER_SESSION_DAYS * 24 * 60 * 60 * 1000 - 1);
     expect(loadCachedWorkspace('uid-1')).not.toBeNull();
@@ -72,6 +82,7 @@ describe('sessionCache', () => {
 
   // Verifies corrupt JSON and invalid schema are cleared safely
   it('clears corrupt or malformed cache payloads', () => {
+    setRememberPreference(true);
     localStorage.setItem('aqualab_cached_workspace_v1', '{not-json');
     expect(loadCachedWorkspace('uid-1')).toBeNull();
     expect(localStorage.getItem('aqualab_cached_workspace_v1')).toBeNull();
@@ -85,6 +96,7 @@ describe('sessionCache', () => {
 
   // Verifies clearCachedWorkspace removes the cache key
   it('clears cached workspace explicitly', () => {
+    setRememberPreference(true);
     saveCachedWorkspace('uid-1', null, SAMPLE_FILES, SAMPLE_WORKBOOK);
     clearCachedWorkspace();
     expect(localStorage.getItem('aqualab_cached_workspace_v1')).toBeNull();
@@ -98,7 +110,7 @@ describe('sessionCache', () => {
     const setSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new Error('quota');
     });
-    expect(getRememberPreference()).toBe(true);
+    expect(getRememberPreference()).toBe(false);
     expect(() => setRememberPreference(false)).not.toThrow();
     expect(() =>
       saveCachedWorkspace('uid-1', null, SAMPLE_FILES, SAMPLE_WORKBOOK)

@@ -21,10 +21,10 @@ export interface CachedWorkspaceSnapshot {
 export function getRememberPreference(): boolean {
   try {
     const raw = localStorage.getItem(STORAGE_KEY_REMEMBER_PREF);
-    // Default to true so returning users stay signed in unless they opt out
-    return raw === null ? true : raw === 'true';
+    // Opt-in by default so Drive metadata and workbook snapshots are not persisted on shared devices
+    return raw === 'true';
   } catch {
-    return true;
+    return false;
   }
 }
 
@@ -46,11 +46,14 @@ export function saveCachedWorkspace(
   workbook: LoadedSpreadsheetWorkbook
 ): void {
   if (!uid || !getRememberPreference()) return;
+  const activeDriveFiles = driveFiles.filter(
+    (f) => f.id === workbook.spreadsheetId
+  );
   const now = Date.now();
   const payload: CachedWorkspaceSnapshot = {
     uid,
     email,
-    driveFiles,
+    driveFiles: activeDriveFiles,
     workbook,
     savedAt: now,
     expiresAt: now + REMEMBER_DURATION_MS,
